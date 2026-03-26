@@ -54,7 +54,7 @@ class Command(BaseCommand):
         )
 
         if integration:
-            from scheduling.services.google_calendar import push_block_summaries
+            from scheduling.services.google_calendar import push_block_summaries, push_break_events
             for task in result['scheduled']:
                 try:
                     create_or_update_event(task, integration)
@@ -66,6 +66,11 @@ class Command(BaseCommand):
             except Exception as exc:
                 logger.warning('Block summary push failed: %s', exc)
                 self.stderr.write(f'Block summary push failed: {exc}')
+            try:
+                push_break_events(result['block_groups'], integration)
+            except Exception as exc:
+                logger.warning('Break event push failed: %s', exc)
+                self.stderr.write(f'Break event push failed: {exc}')
             self.stdout.write(self.style.SUCCESS('Calendar sync complete.'))
         else:
             self.stdout.write('No active CalendarIntegration — skipping calendar push.')

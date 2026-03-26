@@ -109,6 +109,12 @@ class Task(models.Model):
     preferred_days = models.JSONField(default=list, blank=True)
     preferred_start_time = models.TimeField(null=True, blank=True)
 
+    # Continuous tasks (e.g. shopping) are never split; only get a break after
+    continuous = models.BooleanField(default=False, help_text='If checked, task is not split by stress level — one break after only.')
+
+    # Break assigned by scheduler; communicates which break follows this task
+    break_assigned = models.ForeignKey('Break', null=True, blank=True, on_delete=models.SET_NULL, related_name='assigned_tasks')
+
     # Unique token used in the feedback form URL embedded in calendar events
     feedback_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
 
@@ -229,12 +235,26 @@ class HealthLog(models.Model):
         return f'Health {self.date} — energy {self.energy_level}, mood {self.mood}, stress {self.stress_level}'
 
 
+class Break(models.Model):
+    name = models.CharField(max_length=100)
+    min_duration = models.DurationField()
+    max_duration = models.DurationField(null=True, blank=True)
+    mood_impact_score = models.FloatField(default=1.0)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
 class EventLog(models.Model):
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
     location = models.CharField(max_length=300, blank=True)
     start = models.DateTimeField()
     end = models.DateTimeField()
+    color = models.CharField(max_length=2, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -255,7 +275,9 @@ class BlockSummary(models.Model):
     block_start = models.DateTimeField()
     block_end = models.DateTimeField()
     tasks = models.ManyToManyField('Task', blank=True, related_name='block_summaries')
+    breaks_used = models.ManyToManyField('Break', blank=True, related_name='block_summaries')
     calendar_event_id = models.CharField(max_length=500, null=True, blank=True)
+    break_event_ids = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

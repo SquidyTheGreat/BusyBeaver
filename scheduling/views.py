@@ -93,7 +93,7 @@ def run_scheduler(request):
 
     # Push newly scheduled tasks to Google Calendar if connected
     if integration:
-        from .services.google_calendar import create_or_update_event, push_block_summaries
+        from .services.google_calendar import create_or_update_event, push_block_summaries, push_break_events
         for task in result['scheduled']:
             try:
                 create_or_update_event(task, integration)
@@ -103,6 +103,10 @@ def run_scheduler(request):
             push_block_summaries(result['block_groups'], integration)
         except Exception as exc:
             messages.warning(request, f'Block summary push failed: {exc}')
+        try:
+            push_break_events(result['block_groups'], integration)
+        except Exception as exc:
+            messages.warning(request, f'Break event push failed: {exc}')
 
     messages.success(
         request,
@@ -151,8 +155,14 @@ def clear_schedule(request):
         task.save(update_fields=['status', 'scheduled_start', 'scheduled_end'])
         count += 1
 
-    # Delete block summary calendar events and records for this date
+    # Delete block summary calendar events (including breaks) and records for this date
     from tasks.models import BlockSummary
+    if integration:
+        try:
+            from .services.google_calendar import delete_break_events_for_date
+            delete_break_events_for_date(target, integration)
+        except Exception:
+            pass
     summaries = BlockSummary.objects.filter(block_start__date=target)
     for bs in summaries:
         if gcal and bs.calendar_event_id:

@@ -3,8 +3,8 @@ from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.views.decorators.http import require_POST
 from django.utils import timezone
-from .models import Task, ExecutionLog, HealthLog, FeedbackResponse
-from .forms import TaskForm, HealthLogForm, FeedbackForm
+from .models import Task, ExecutionLog, HealthLog, FeedbackResponse, Break
+from .forms import TaskForm, HealthLogForm, FeedbackForm, BreakForm
 
 
 # ── Task list / CRUD ──────────────────────────────────────────────────────────
@@ -247,6 +247,41 @@ def label_delete(request, label_id):
     return redirect('label_list')
 
 
+# ── Breaks ────────────────────────────────────────────────────────────────────
+
+def break_list(request):
+    breaks = Break.objects.all()
+    return render(request, 'tasks/break_list.html', {'breaks': breaks})
+
+
+def break_create(request):
+    form = BreakForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        brk = form.save()
+        messages.success(request, f'Break "{brk.name}" created.')
+        return redirect('break_list')
+    return render(request, 'tasks/break_form.html', {'form': form, 'title': 'New Break'})
+
+
+def break_edit(request, break_id):
+    brk = get_object_or_404(Break, id=break_id)
+    form = BreakForm(request.POST or None, instance=brk)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, f'Break "{brk.name}" updated.')
+        return redirect('break_list')
+    return render(request, 'tasks/break_form.html', {'form': form, 'title': 'Edit Break', 'break': brk})
+
+
+@require_POST
+def break_delete(request, break_id):
+    brk = get_object_or_404(Break, id=break_id)
+    name = brk.name
+    brk.delete()
+    messages.success(request, f'Break "{name}" deleted.')
+    return redirect('break_list')
+
+
 # ── Health log ────────────────────────────────────────────────────────────────
 
 def health_list(request):
@@ -395,9 +430,27 @@ def block_summary_form(request, token):
                 task.effort = timedelta(seconds=new_seconds)
                 task.save(update_fields=['effort'])
 
+        # Collect breaks used across all tasks in this block
+        breaks_used = {t.break_assigned for t in tasks if t.break_assigned_id}
+        if breaks_used:
+            summary.breaks_used.set(breaks_used)
+
         health_form = HealthLogForm(request.POST, prefix='health')
         if health_form.is_valid():
             health_form.save()
+            # Adjust mood_impact_score for breaks based on reported mood
+            mood = health_form.cleaned_data.get('mood')
+            if mood is not None and breaks_used:
+                if mood >= 4:
+                    delta = 0.1
+                elif mood <= 2:
+                    delta = -0.1
+                else:
+                    delta = 0.0
+                if delta != 0.0:
+                    for brk in breaks_used:
+                        brk.mood_impact_score = max(0.1, min(5.0, brk.mood_impact_score + delta))
+                        brk.save(update_fields=['mood_impact_score'])
 
         messages.success(request, f'Summary for "{summary.block_name}" saved.')
         return redirect('task_list')

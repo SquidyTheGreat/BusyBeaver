@@ -1,5 +1,10 @@
 from django.contrib import admin
-from .models import Label, Task, ScheduleBlock, ExecutionLog, TaskMoveLog, HealthLog, FeedbackResponse, BlockSummary
+from .models import Label, Task, ScheduleBlock, ExecutionLog, TaskMoveLog, HealthLog, FeedbackResponse, BlockSummary, Break
+
+
+@admin.register(Break)
+class BreakAdmin(admin.ModelAdmin):
+    list_display = ['id', 'name', 'min_duration', 'max_duration', 'mood_impact_score']
 
 
 @admin.register(Label)

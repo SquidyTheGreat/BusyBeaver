@@ -253,6 +253,169 @@ def push_block_summaries(block_groups, integration):
         summary.save(update_fields=['calendar_event_id'])
 
 
+def sync_event_logs_for_date(integration, target_date):
+    """
+    Fetch events from event_calendar_id for target_date and create/update EventLog records,
+    including storing the colorId field.
+
+    Returns (created, updated) counts.
+    """
+    from googleapiclient.discovery import build
+    from tasks.models import EventLog
+    import pytz
+
+    if not integration.event_calendar_id:
+        logger.warning('No event_calendar_id configured on integration %s', integration.id)
+        return 0, 0
+
+    creds = refresh_if_needed(integration)
+    service = build('calendar', 'v3', credentials=creds)
+
+    from django.conf import settings as dj_settings
+    local_tz = pytz.timezone(dj_settings.TIME_ZONE)
+    day_start = local_tz.localize(datetime.combine(target_date, datetime.min.time()))
+    day_end = local_tz.localize(datetime.combine(target_date, datetime.max.time().replace(microsecond=0)))
+
+    try:
+        result = service.events().list(
+            calendarId=integration.event_calendar_id,
+            timeMin=day_start.isoformat(),
+            timeMax=day_end.isoformat(),
+            singleEvents=True,
+            orderBy='startTime',
+        ).execute()
+        events = result.get('items', [])
+    except Exception as exc:
+        logger.warning('Could not fetch events for %s: %s', target_date, exc)
+        return 0, 0
+
+    def _parse_dt(raw):
+        dt_str = raw.get('dateTime')
+        if not dt_str:
+            return None
+        try:
+            from dateutil.parser import isoparse
+            dt = isoparse(dt_str)
+            if dt.tzinfo is None:
+                dt = local_tz.localize(dt)
+            return dt
+        except Exception:
+            return None
+
+    created = 0
+    updated = 0
+    for event in events:
+        start_dt = _parse_dt(event.get('start', {}))
+        end_dt = _parse_dt(event.get('end', {}))
+        if start_dt is None or end_dt is None:
+            continue  # skip all-day events
+
+        name = event.get('summary', '(no title)')
+        description = event.get('description', '') or ''
+        location = event.get('location', '') or ''
+        color = event.get('colorId', '') or ''
+
+        existing = EventLog.objects.filter(name=name, start=start_dt, end=end_dt).first()
+        if existing:
+            if existing.color != color:
+                existing.color = color
+                existing.save(update_fields=['color'])
+                updated += 1
+        else:
+            EventLog.objects.create(
+                name=name,
+                description=description,
+                location=location,
+                start=start_dt,
+                end=end_dt,
+                color=color,
+            )
+            created += 1
+
+    logger.info('sync_event_logs_for_date %s: %d created, %d updated', target_date, created, updated)
+    return created, updated
+
+
+def push_break_events(block_groups, integration):
+    """
+    For each break slot in block_groups, create a calendar event.
+    Stores the resulting event IDs in BlockSummary.break_event_ids for later cleanup.
+    Must be called after push_block_summaries so BlockSummary records already exist.
+    """
+    from googleapiclient.discovery import build
+    from tasks.models import BlockSummary
+
+    creds = refresh_if_needed(integration)
+    service = build('calendar', 'v3', credentials=creds)
+
+    for group in block_groups:
+        slots = [s for s in group.get('break_slots', []) if s.get('break')]
+        if not slots:
+            continue
+
+        try:
+            summary = BlockSummary.objects.get(
+                block_name=group['block_name'],
+                block_start=group['block_start'],
+            )
+        except BlockSummary.DoesNotExist:
+            logger.warning('BlockSummary not found for %s at %s', group['block_name'], group['block_start'])
+            continue
+
+        event_ids = []
+        for slot in slots:
+            break_obj = slot['break']
+            event_body = {
+                'summary': f'☕ {break_obj.name}',
+                'description': 'BusyBeaver scheduled break',
+                'start': {'dateTime': slot['start'].isoformat(), 'timeZone': settings.TIME_ZONE},
+                'end': {'dateTime': slot['end'].isoformat(), 'timeZone': settings.TIME_ZONE},
+                'colorId': '2',  # Sage — light green
+            }
+            try:
+                event = service.events().insert(
+                    calendarId=integration.calendar_id,
+                    body=event_body,
+                ).execute()
+                event_ids.append(event['id'])
+                logger.info('Pushed break event "%s" %s–%s', break_obj.name, slot['start'], slot['end'])
+            except Exception as exc:
+                logger.warning('Could not push break event "%s": %s', break_obj.name, exc)
+
+        summary.break_event_ids = event_ids
+        summary.save(update_fields=['break_event_ids'])
+
+
+def delete_break_events_for_date(target_date, integration):
+    """
+    Delete all break calendar events for BlockSummaries on target_date,
+    then clear their break_event_ids. Returns count of events deleted.
+    """
+    from googleapiclient.discovery import build
+    from tasks.models import BlockSummary
+
+    summaries = BlockSummary.objects.filter(block_start__date=target_date)
+    ids_to_delete = [eid for bs in summaries for eid in (bs.break_event_ids or [])]
+    if not ids_to_delete:
+        return 0
+
+    creds = refresh_if_needed(integration)
+    service = build('calendar', 'v3', credentials=creds)
+    deleted = 0
+    for event_id in ids_to_delete:
+        try:
+            service.events().delete(
+                calendarId=integration.calendar_id,
+                eventId=event_id,
+            ).execute()
+            deleted += 1
+        except Exception as exc:
+            logger.warning('Could not delete break event %s: %s', event_id, exc)
+
+    summaries.update(break_event_ids=[])
+    return deleted
+
+
 def sync_from_calendar(integration):
     """
     Fetch all tasks with a google_event_id and detect moves.

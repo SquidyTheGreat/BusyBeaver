@@ -1,16 +1,22 @@
+import os
+import random
 from datetime import datetime, timedelta, time, timezone
+from math import ceil
 from django.db import transaction
 from django.utils import timezone as dj_timezone
 import logging
 
 logger = logging.getLogger(__name__)
 
+# Minutes of continuous work permitted at each stress level before a split break
+STRESS_CHUNK_MINUTES = {1: 180, 2: 120, 3: 90, 4: 60, 5: 45}
+
 
 class ScheduleTask:
 
     @staticmethod
     @transaction.atomic
-    def create_schedule(pending_tasks, schedule_blocks, target_date):
+    def create_schedule(pending_tasks, schedule_blocks, target_date, stress_level=3):
         """
         Fill schedule blocks for target_date with pending tasks.
 
@@ -21,6 +27,8 @@ class ScheduleTask:
         3. Sort eligible tasks by priority descending, then place them sequentially
            into the block until it is full.
         4. Update task.scheduled_start / scheduled_end / status on each placed task.
+        5. Long non-continuous tasks are split into chunks based on stress_level.
+        6. A break is inserted after each chunk (and after the final chunk).
 
         Returns a dict with 'scheduled', 'unscheduled', and counts.
         """
@@ -45,12 +53,15 @@ class ScheduleTask:
         result_details = []
         block_groups = []
 
+        chunk_minutes = STRESS_CHUNK_MINUTES.get(stress_level, 90)
+
         for block in applicable_blocks:
             block_start = dj_timezone.make_aware(datetime.combine(target_date, block.start_time))
             block_end = dj_timezone.make_aware(datetime.combine(target_date, block.end_time))
             cursor = block_start
             effort_total = block_start
             block_tasks = []
+            block_break_slots = []  # [{break, start, end}, ...]
 
             block_label_ids = set(block.allowed_labels.values_list('id', flat=True))
 
@@ -64,16 +75,18 @@ class ScheduleTask:
                     primary, fallback,
                     scheduled_ids, block_label_ids,
                     cursor, effort_total, block_end,
+                    chunk_minutes=chunk_minutes,
                 )
                 if placed is None:
                     break  # nothing fits in either queue
 
-                task, task_end, effort_total = placed
+                task, task_end, effort_total, selected_break, inter_break_slots = placed
 
                 task.scheduled_start = cursor
                 task.scheduled_end = task_end
+                task.break_assigned = selected_break
                 task.status = Task.STATUS_SCHEDULED
-                task.save(update_fields=['scheduled_start', 'scheduled_end', 'status'])
+                task.save(update_fields=['scheduled_start', 'scheduled_end', 'status', 'break_assigned'])
 
                 scheduled_ids.add(task.id)
                 scheduled.append(task)
@@ -86,7 +99,23 @@ class ScheduleTask:
                     'end': task_end.isoformat(),
                 })
                 logger.info('Scheduled "%s" in block "%s" %s–%s', task.name, block.name, cursor, task_end)
-                cursor = task_end + _break_padding(task)
+
+                # Collect inter-chunk break slots (for split tasks)
+                block_break_slots.extend(inter_break_slots)
+
+                # Advance cursor past the post-task break and record its slot
+                post_break_obj, break_duration = _select_break(task.effort_value.total_seconds())
+                if break_duration.total_seconds() > 0:
+                    break_end = task_end + break_duration
+                    if post_break_obj:
+                        block_break_slots.append({
+                            'break': post_break_obj,
+                            'start': task_end,
+                            'end': break_end,
+                        })
+                    cursor = break_end
+                else:
+                    cursor = task_end
                 use_priority = not use_priority
 
             if block_tasks:
@@ -95,6 +124,7 @@ class ScheduleTask:
                     'block_start': block_start,
                     'block_end': block_end,
                     'tasks': block_tasks,
+                    'break_slots': block_break_slots,
                 })
 
         unscheduled = [t for t in pending_tasks if t.id not in scheduled_ids]
@@ -166,27 +196,63 @@ class ScheduleTask:
         return updated
 
 
-def _break_padding(task):
-    """Return the break duration to insert after a task based on BREAK_RATIO env var."""
-    import os
+def _select_break(effort_value_seconds):
+    """
+    Select a Break object for the given effort in seconds.
+
+    target = effort_value_seconds * BREAK_RATIO
+    Finds Break objects where min_duration <= target AND (max_duration is NULL OR max_duration >= target).
+    Picks randomly weighted by mood_impact_score.
+
+    Returns (Break or None, timedelta of target break duration).
+    """
+    from tasks.models import Break
+
     try:
-        ratio = float(os.environ.get('BREAK_RATIO', '0'))
+        ratio = float(os.environ.get('BREAK_RATIO', '0.15'))
     except ValueError:
-        ratio = 0.0
-    if ratio <= 0:
-        return timedelta(0)
-    return timedelta(seconds=task.effort_value.total_seconds() * ratio)
+        ratio = 0.15
+
+    target = timedelta(seconds=effort_value_seconds * ratio)
+
+    if target.total_seconds() <= 0:
+        return (None, target)
+
+    candidates = list(
+        Break.objects.filter(min_duration__lte=target).filter(
+            models.Q(max_duration__isnull=True) | models.Q(max_duration__gte=target)
+        )
+    )
+
+    if not candidates:
+        return (None, target)
+
+    weights = [max(0.01, b.mood_impact_score) for b in candidates]
+    selected = random.choices(candidates, weights=weights, k=1)[0]
+    return (selected, target)
 
 
-def _place_next(primary, fallback, scheduled_ids, block_label_ids, cursor, effort_total, block_end):
+def _break_padding(task):
+    """Return the break duration to insert after a task based on BREAK_RATIO env var.
+    Delegates to _select_break for consistency."""
+    _, duration = _select_break(task.effort_value.total_seconds())
+    return duration
+
+
+def _place_next(primary, fallback, scheduled_ids, block_label_ids, cursor, effort_total, block_end, chunk_minutes=90):
     """
     Try to place the first fitting task from `primary`, then from `fallback`.
 
-    A task fits only if BOTH its estimated_duration AND effort_value fit within
-    the remaining block time (neither may exceed the remaining capacity).
+    For continuous=True or duration <= chunk_size: places whole task, one break after.
+    For non-continuous with duration > chunk_size: splits into chunks with breaks between.
 
-    Returns (task, task_end) if a task was found, else None.
+    task.scheduled_start = first chunk start, task.scheduled_end = last chunk end (NOT including break).
+    cursor advances past the break after the last chunk.
+
+    Returns (task, task_end, new_effort_total, selected_break) if a task was found, else None.
     """
+    chunk_duration = timedelta(minutes=chunk_minutes)
+
     for queue in (primary, fallback):
         for task in queue:
             if task.id in scheduled_ids:
@@ -195,8 +261,62 @@ def _place_next(primary, fallback, scheduled_ids, block_label_ids, cursor, effor
                 task_label_ids = set(task.labels.values_list('id', flat=True))
                 if not (task_label_ids & block_label_ids):
                     continue
+
+            duration = task.estimated_duration
+            effort = task.effort_value
             remaining = block_end - cursor
-            if task.estimated_duration > remaining or task.effort_value > remaining:
-                continue
-            return task, cursor + task.estimated_duration, effort_total + task.effort_value
+
+            # Determine if we split
+            needs_split = not task.continuous and duration > chunk_duration
+
+            if not needs_split:
+                # Place whole task — both duration and effort must fit
+                if duration > remaining or effort > remaining:
+                    continue
+                selected_break, _ = _select_break(effort.total_seconds())
+                return (task, cursor + duration, effort_total + effort, selected_break, [])
+            else:
+                # Split into chunks — at least the first chunk must fit
+                if chunk_duration > remaining:
+                    continue
+
+                # Calculate how many chunks fit in the block from cursor
+                n_chunks = ceil(duration.total_seconds() / chunk_duration.total_seconds())
+                inter_break_obj, inter_break_duration = _select_break(chunk_duration.total_seconds())
+
+                # Simulate placement to find task_end and collect inter-chunk break slots
+                sim_cursor = cursor
+                last_break = None
+                task_end = cursor
+                inter_break_slots = []
+                for i in range(n_chunks):
+                    is_last = (i == n_chunks - 1)
+                    remaining_duration = duration - timedelta(minutes=chunk_minutes) * i
+                    this_chunk = min(chunk_duration, remaining_duration)
+
+                    if sim_cursor + this_chunk > block_end:
+                        this_chunk = block_end - sim_cursor
+                        if this_chunk.total_seconds() <= 0:
+                            break
+                    task_end = sim_cursor + this_chunk
+                    last_break, _ = _select_break(this_chunk.total_seconds())
+
+                    if not is_last:
+                        break_end = task_end + inter_break_duration
+                        if inter_break_obj:
+                            inter_break_slots.append({
+                                'break': inter_break_obj,
+                                'start': task_end,
+                                'end': break_end,
+                            })
+                        sim_cursor = break_end
+                    else:
+                        sim_cursor = task_end
+
+                return (task, task_end, effort_total + effort, last_break, inter_break_slots)
+
     return None
+
+
+# Import needed for _select_break Q filter
+from django.db import models

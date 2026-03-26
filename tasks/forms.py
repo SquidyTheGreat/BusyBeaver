@@ -1,6 +1,6 @@
 from datetime import timedelta, date
 from django import forms
-from .models import Task, ScheduleBlock, HealthLog, FeedbackResponse, Label
+from .models import Task, ScheduleBlock, HealthLog, FeedbackResponse, Label, Break
 
 
 class DurationMinutesField(forms.IntegerField):
@@ -54,6 +54,7 @@ class TaskForm(forms.ModelForm):
         fields = [
             'name', 'description', 'labels', 'estimated_duration',
             'priority', 'recurrence', 'recur_days', 'recur_time',
+            'continuous',
         ]
         widgets = {
             'description': forms.Textarea(attrs={'rows': 3}),
@@ -137,4 +138,34 @@ class FeedbackForm(forms.ModelForm):
         end = cleaned.get('actual_end')
         if start and end and end <= start:
             raise forms.ValidationError('End time must be after start time.')
+        return cleaned
+
+
+class BreakForm(forms.ModelForm):
+    min_duration = DurationMinutesField(
+        min_value=1,
+        label='Min Duration (minutes)',
+    )
+    max_duration = DurationMinutesField(
+        min_value=1,
+        required=False,
+        label='Max Duration (minutes, leave blank for no upper limit)',
+    )
+    mood_impact_score = forms.FloatField(
+        min_value=0.1,
+        max_value=5.0,
+        initial=1.0,
+        label='Mood Impact Score (0.1–5.0)',
+    )
+
+    class Meta:
+        model = Break
+        fields = ['name', 'min_duration', 'max_duration', 'mood_impact_score']
+
+    def clean(self):
+        cleaned = super().clean()
+        min_dur = cleaned.get('min_duration')
+        max_dur = cleaned.get('max_duration')
+        if min_dur and max_dur and max_dur < min_dur:
+            raise forms.ValidationError('Max duration must be greater than or equal to min duration.')
         return cleaned
