@@ -1,6 +1,7 @@
 from datetime import date
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_POST
 from tasks.models import Task, ScheduleBlock
 from tasks.forms import ScheduleBlockForm
@@ -10,6 +11,7 @@ from .models import CalendarIntegration
 
 # ── Schedule overview ─────────────────────────────────────────────────────────
 
+@login_required
 def schedule_view(request):
     form = RunSchedulerForm(request.GET or None)
     target = date.today()
@@ -35,11 +37,13 @@ def schedule_view(request):
 
 # ── Schedule blocks ───────────────────────────────────────────────────────────
 
+@login_required
 def block_list(request):
     blocks = ScheduleBlock.objects.prefetch_related('allowed_labels').order_by('day_of_week', 'start_time')
     return render(request, 'scheduling/block_list.html', {'blocks': blocks})
 
 
+@login_required
 def block_create(request):
     form = ScheduleBlockForm(request.POST or None)
     if request.method == 'POST' and form.is_valid():
@@ -49,6 +53,7 @@ def block_create(request):
     return render(request, 'scheduling/block_form.html', {'form': form, 'title': 'New Schedule Block'})
 
 
+@login_required
 def block_edit(request, block_id):
     block = get_object_or_404(ScheduleBlock, id=block_id)
     form = ScheduleBlockForm(request.POST or None, instance=block)
@@ -59,6 +64,7 @@ def block_edit(request, block_id):
     return render(request, 'scheduling/block_form.html', {'form': form, 'title': 'Edit Block', 'block': block})
 
 
+@login_required
 @require_POST
 def block_delete(request, block_id):
     block = get_object_or_404(ScheduleBlock, id=block_id)
@@ -70,6 +76,7 @@ def block_delete(request, block_id):
 
 # ── Run auto-scheduler ────────────────────────────────────────────────────────
 
+@login_required
 @require_POST
 def run_scheduler(request):
     from .services.schedules_tasks import ScheduleTask
@@ -118,6 +125,7 @@ def run_scheduler(request):
 
 # ── Clear schedule for a date ─────────────────────────────────────────────────
 
+@login_required
 @require_POST
 def clear_schedule(request):
     from datetime import datetime as dt
@@ -181,6 +189,7 @@ def clear_schedule(request):
 
 # ── Google Calendar sync ──────────────────────────────────────────────────────
 
+@login_required
 @require_POST
 def sync_calendar(request):
     integration = CalendarIntegration.objects.filter(is_active=True).first()
@@ -195,6 +204,7 @@ def sync_calendar(request):
 
 # ── Calendar list / selection ─────────────────────────────────────────────────
 
+@login_required
 def calendar_list(request):
     integration = CalendarIntegration.objects.filter(is_active=True).first()
     calendars = []
@@ -210,6 +220,7 @@ def calendar_list(request):
     })
 
 
+@login_required
 @require_POST
 def set_calendar(request):
     calendar_id = request.POST.get('calendar_id')
@@ -223,6 +234,7 @@ def set_calendar(request):
     return redirect('calendar_list')
 
 
+@login_required
 @require_POST
 def set_event_calendar(request):
     calendar_id = request.POST.get('calendar_id')

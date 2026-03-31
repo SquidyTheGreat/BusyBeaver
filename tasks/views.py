@@ -1,6 +1,7 @@
 from django.db import models
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_POST
 from django.utils import timezone
 from .models import Task, ExecutionLog, HealthLog, FeedbackResponse, Break
@@ -9,6 +10,7 @@ from .forms import TaskForm, HealthLogForm, FeedbackForm, BreakForm
 
 # ── Task list / CRUD ──────────────────────────────────────────────────────────
 
+@login_required
 def task_list(request):
     status_filter = request.GET.get('status', '')
     label_filter = request.GET.get('label', '')
@@ -35,6 +37,7 @@ def task_list(request):
     })
 
 
+@login_required
 def task_detail(request, task_id):
     task = get_object_or_404(Task, id=task_id)
     executions = task.executions.order_by('-created_at')[:20]
@@ -48,6 +51,7 @@ def task_detail(request, task_id):
     })
 
 
+@login_required
 def task_create(request):
     form = TaskForm(request.POST or None)
     if request.method == 'POST' and form.is_valid():
@@ -57,6 +61,7 @@ def task_create(request):
     return render(request, 'tasks/form.html', {'form': form, 'title': 'New Task'})
 
 
+@login_required
 def task_edit(request, task_id):
     task = get_object_or_404(Task, id=task_id)
     form = TaskForm(request.POST or None, instance=task)
@@ -78,6 +83,7 @@ def task_edit(request, task_id):
     return render(request, 'tasks/form.html', {'form': form, 'title': 'Edit Task', 'task': task})
 
 
+@login_required
 def task_delete(request, task_id):
     task = get_object_or_404(Task, id=task_id)
     if request.method == 'POST':
@@ -148,6 +154,7 @@ def _mark_task_skip(task):
 
 # ── Task lifecycle actions ────────────────────────────────────────────────────
 
+@login_required
 @require_POST
 def task_start(request, task_id):
     task = get_object_or_404(Task, id=task_id)
@@ -163,6 +170,7 @@ def task_start(request, task_id):
     return redirect('task_detail', task_id=task.id)
 
 
+@login_required
 @require_POST
 def task_complete(request, task_id):
     task = get_object_or_404(Task, id=task_id)
@@ -171,6 +179,7 @@ def task_complete(request, task_id):
     return redirect('task_detail', task_id=task.id)
 
 
+@login_required
 @require_POST
 def task_skip(request, task_id):
     task = get_object_or_404(Task, id=task_id)
@@ -179,6 +188,7 @@ def task_skip(request, task_id):
     return redirect('task_list')
 
 
+@login_required
 @require_POST
 def task_cancel(request, task_id):
     task = get_object_or_404(Task, id=task_id)
@@ -194,12 +204,14 @@ def task_cancel(request, task_id):
 
 # ── Labels ────────────────────────────────────────────────────────────────────
 
+@login_required
 def label_list(request):
     from .models import Label
     labels = Label.objects.annotate(task_count=models.Count('tasks')).order_by('name')
     return render(request, 'tasks/label_list.html', {'labels': labels})
 
 
+@login_required
 def label_create(request):
     from .models import Label
     from django import forms as dj_forms
@@ -218,6 +230,7 @@ def label_create(request):
     return render(request, 'tasks/label_form.html', {'form': form, 'title': 'New Label'})
 
 
+@login_required
 def label_edit(request, label_id):
     from .models import Label
     from django import forms as dj_forms
@@ -237,6 +250,7 @@ def label_edit(request, label_id):
     return render(request, 'tasks/label_form.html', {'form': form, 'title': 'Edit Label', 'label': label})
 
 
+@login_required
 @require_POST
 def label_delete(request, label_id):
     from .models import Label
@@ -249,11 +263,13 @@ def label_delete(request, label_id):
 
 # ── Breaks ────────────────────────────────────────────────────────────────────
 
+@login_required
 def break_list(request):
     breaks = Break.objects.all()
     return render(request, 'tasks/break_list.html', {'breaks': breaks})
 
 
+@login_required
 def break_create(request):
     form = BreakForm(request.POST or None)
     if request.method == 'POST' and form.is_valid():
@@ -263,6 +279,7 @@ def break_create(request):
     return render(request, 'tasks/break_form.html', {'form': form, 'title': 'New Break'})
 
 
+@login_required
 def break_edit(request, break_id):
     brk = get_object_or_404(Break, id=break_id)
     form = BreakForm(request.POST or None, instance=brk)
@@ -273,6 +290,7 @@ def break_edit(request, break_id):
     return render(request, 'tasks/break_form.html', {'form': form, 'title': 'Edit Break', 'break': brk})
 
 
+@login_required
 @require_POST
 def break_delete(request, break_id):
     brk = get_object_or_404(Break, id=break_id)
@@ -284,11 +302,13 @@ def break_delete(request, break_id):
 
 # ── Health log ────────────────────────────────────────────────────────────────
 
+@login_required
 def health_list(request):
     logs = HealthLog.objects.all()
     return render(request, 'health/list.html', {'logs': logs})
 
 
+@login_required
 def health_create(request):
     form = HealthLogForm(request.POST or None)
     if request.method == 'POST' and form.is_valid():

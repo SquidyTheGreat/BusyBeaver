@@ -1,10 +1,12 @@
 from django.shortcuts import render
+from django.contrib.auth.decorators import login_required
 from django.db.models import Avg, Count, Q
 from django.utils import timezone
 from datetime import timedelta, date
 from tasks.models import Task, ExecutionLog, HealthLog
 
 
+@login_required
 def analytics_dashboard(request):
     # Overall task counts by status
     status_counts = {
