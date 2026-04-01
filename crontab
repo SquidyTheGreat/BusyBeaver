@@ -1,7 +1,8 @@
 # BusyBeaver cron jobs — times are UTC
+SHELL=/bin/bash
 # Reset stale tasks at 05:00
-0 5 * * * cd /app && python manage.py reset_stale_tasks      >> /var/log/cron.log 2>&1
+0 5 * * * cd /app && set -a && source .env && set +a && /usr/local/bin/python manage.py reset_stale_tasks      >> /var/log/cron.log 2>&1
 # Run the weekly scheduler every hour (replaces the old daily run_scheduler)
-0 * * * * cd /app && python manage.py run_weekly_scheduler   >> /var/log/cron.log 2>&1
+0 * * * * cd /app && set -a && source .env && set +a && /usr/local/bin/python manage.py run_weekly_scheduler   >> /var/log/cron.log 2>&1
 # Sync event calendar into EventLog every hour (before weekly scheduler picks it up)
-55 * * * * cd /app && python manage.py sync_event_logs       >> /var/log/cron.log 2>&1
+55 * * * * cd /app && set -a && source .env && set +a && /usr/local/bin/python manage.py sync_event_logs       >> /var/log/cron.log 2>&1
