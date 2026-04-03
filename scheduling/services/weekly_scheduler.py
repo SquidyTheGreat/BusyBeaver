@@ -53,7 +53,7 @@ class WeeklyScheduler:
 
         Returns dict with 'scheduled', 'unscheduled', 'block_groups', counts.
         """
-        from tasks.models import Task, ScheduleBlock, HealthLog, EventLog, BlockSummary
+        from tasks.models import Task, ScheduleBlock, HealthLog, EventLog
         from scheduling.models import CalendarIntegration
         from scheduling.services.schedules_tasks import ScheduleTask, STRESS_CHUNK_MINUTES
 
@@ -104,14 +104,18 @@ class WeeklyScheduler:
                 break_assigned=None,
             )
 
-            # Delete break calendar events for this day, then BlockSummary records
-            if integration:
-                try:
-                    from scheduling.services.google_calendar import delete_break_events_for_date
-                    delete_break_events_for_date(target_date, integration)
-                except Exception as exc:
-                    logger.warning('Could not delete break events for %s: %s', target_date, exc)
-            BlockSummary.objects.filter(block_start__date=target_date).delete()
+            # Delete BlockSummary calendar events (block + break) and DB records for this day
+            try:
+                from scheduling.services.google_calendar import delete_break_events_for_date
+                delete_break_events_for_date(target_date, integration)
+            except Exception as exc:
+                logger.warning('Could not delete break events for %s: %s', target_date, exc)
+            
+            try:
+                from scheduling.services.google_calendar import delete_block_summaries_for_date
+                delete_block_summaries_for_date(target_date, integration)
+            except Exception as exc:
+                logger.warning('Could not delete block summaries for %s: %s', target_date, exc)
 
             # Get all PENDING tasks eligible for this day
             pending_tasks = list(

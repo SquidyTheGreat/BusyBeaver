@@ -416,6 +416,53 @@ def delete_break_events_for_date(target_date, integration):
     return deleted
 
 
+def delete_block_summaries_for_date(target_date, integration):
+    """
+    Delete all BlockSummary calendar events (block + break) for target_date,
+    then delete the BlockSummary DB records. Returns count of summaries deleted.
+    """
+    from googleapiclient.discovery import build
+    from tasks.models import BlockSummary
+
+    summaries = list(BlockSummary.objects.filter(block_start__date=target_date))
+    if not summaries:
+        return 0
+
+    if integration:
+        try:
+            creds = refresh_if_needed(integration)
+            service = build('calendar', 'v3', credentials=creds)
+        except Exception as exc:
+            logger.warning('Could not build calendar service for %s: %s', target_date, exc)
+            service = None
+
+        if service:
+            # Delete main block summary events
+            for bs in summaries:
+                if bs.calendar_event_id:
+                    try:
+                        service.events().delete(
+                            calendarId=integration.calendar_id,
+                            eventId=bs.calendar_event_id,
+                        ).execute()
+                    except Exception as exc:
+                        logger.warning('Could not delete block summary event %s: %s', bs.calendar_event_id, exc)
+
+            # Delete break events
+            break_ids = [eid for bs in summaries for eid in (bs.break_event_ids or [])]
+            for event_id in break_ids:
+                try:
+                    service.events().delete(
+                        calendarId=integration.calendar_id,
+                        eventId=event_id,
+                    ).execute()
+                except Exception as exc:
+                    logger.warning('Could not delete break event %s: %s', event_id, exc)
+
+    BlockSummary.objects.filter(block_start__date=target_date).delete()
+    return len(summaries)
+
+
 def sync_from_calendar(integration):
     """
     Fetch all tasks with a google_event_id and detect moves.

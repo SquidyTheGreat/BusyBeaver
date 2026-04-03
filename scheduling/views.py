@@ -164,24 +164,11 @@ def clear_schedule(request):
         count += 1
 
     # Delete block summary calendar events (including breaks) and records for this date
-    from tasks.models import BlockSummary
-    if integration:
-        try:
-            from .services.google_calendar import delete_break_events_for_date
-            delete_break_events_for_date(target, integration)
-        except Exception:
-            pass
-    summaries = BlockSummary.objects.filter(block_start__date=target)
-    for bs in summaries:
-        if gcal and bs.calendar_event_id:
-            try:
-                gcal.events().delete(
-                    calendarId=integration.calendar_id,
-                    eventId=bs.calendar_event_id,
-                ).execute()
-            except Exception:
-                pass
-        bs.delete()
+    try:
+        from .services.google_calendar import delete_block_summaries_for_date
+        delete_block_summaries_for_date(target, integration)
+    except Exception:
+        pass
 
     messages.success(request, f'Cleared {count} task(s) for {target.strftime("%b %d")}.')
     return redirect(f'/schedule/?target_date={target_str}')
