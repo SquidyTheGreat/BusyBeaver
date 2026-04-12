@@ -14,8 +14,8 @@ class LabelAdmin(admin.ModelAdmin):
 
 @admin.register(Task)
 class TaskAdmin(admin.ModelAdmin):
-    list_display = ['id', 'name', 'priority', 'status', 'estimated_duration', 'scheduled_start', 'recurrence']
-    list_filter = ['status', 'priority', 'recurrence', 'labels']
+    list_display = ['id', 'name', 'priority', 'status', 'estimated_duration', 'scheduled_start', 'recurrence_delta']
+    list_filter = ['status', 'priority', 'labels']
     search_fields = ['name', 'description']
     filter_horizontal = ['labels']
 

@@ -47,8 +47,8 @@
         {% for label in task.labels.all %}
         <span class="badge rounded-pill ms-1" style="background:{{ label.color|color_hex }}">{{ label.name }}</span>
         {% endfor %}
-        {% if task.recurrence != 'none' %}
-        <span class="badge bg-secondary ms-1"><i class="bi bi-arrow-repeat"></i> {{ task.get_recurrence_display }}</span>
+        {% if task.recurrence_delta %}
+        <span class="badge bg-secondary ms-1"><i class="bi bi-arrow-repeat"></i> {{ task.recurrence_display }}</span>
         {% endif %}
       </div>
       <div class="text-end">

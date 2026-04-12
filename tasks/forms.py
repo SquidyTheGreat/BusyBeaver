@@ -37,10 +37,29 @@ DAY_CHOICES = [
 ]
 
 
+RECUR_UNIT_CHOICES = [
+    ('', 'No recurrence'),
+    ('days', 'Day(s)'),
+    ('weeks', 'Week(s)'),
+    ('months', 'Month(s)'),
+]
+
+
 class TaskForm(forms.ModelForm):
     estimated_duration = DurationMinutesField(
         min_value=1,
         label='Estimated Duration (minutes)',
+    )
+    recur_every = forms.IntegerField(
+        min_value=1,
+        required=False,
+        label='Repeat every',
+        widget=forms.NumberInput(attrs={'min': 1}),
+    )
+    recur_unit = forms.ChoiceField(
+        choices=RECUR_UNIT_CHOICES,
+        required=False,
+        label='Recurrence unit',
     )
     recur_days = forms.MultipleChoiceField(
         choices=DAY_CHOICES,
@@ -53,7 +72,7 @@ class TaskForm(forms.ModelForm):
         model = Task
         fields = [
             'name', 'description', 'labels', 'estimated_duration',
-            'priority', 'recurrence', 'recur_days', 'recur_time',
+            'priority', 'recur_every', 'recur_unit', 'recur_days', 'recur_time',
             'continuous',
         ]
         widgets = {
@@ -66,9 +85,44 @@ class TaskForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         if self.instance and self.instance.pk:
             self.initial['recur_days'] = [str(d) for d in (self.instance.recur_days or [])]
+            delta = self.instance.recurrence_delta
+            if delta:
+                days = delta.days
+                if days % 30 == 0:
+                    self.initial['recur_every'] = days // 30
+                    self.initial['recur_unit'] = 'months'
+                elif days % 7 == 0:
+                    self.initial['recur_every'] = days // 7
+                    self.initial['recur_unit'] = 'weeks'
+                else:
+                    self.initial['recur_every'] = days
+                    self.initial['recur_unit'] = 'days'
 
     def clean_recur_days(self):
         return [int(d) for d in self.cleaned_data.get('recur_days', [])]
+
+    def clean(self):
+        cleaned = super().clean()
+        every = cleaned.get('recur_every')
+        unit = cleaned.get('recur_unit')
+        if unit and every:
+            if unit == 'days':
+                cleaned['recurrence_delta'] = timedelta(days=every)
+            elif unit == 'weeks':
+                cleaned['recurrence_delta'] = timedelta(weeks=every)
+            elif unit == 'months':
+                cleaned['recurrence_delta'] = timedelta(days=every * 30)
+        else:
+            cleaned['recurrence_delta'] = None
+        return cleaned
+
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        instance.recurrence_delta = self.cleaned_data.get('recurrence_delta')
+        if commit:
+            instance.save()
+            self._save_m2m()
+        return instance
 
 
 class ScheduleBlockForm(forms.ModelForm):

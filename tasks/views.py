@@ -17,10 +17,10 @@ def task_list(request):
     hide_recurring = request.GET.get('hide_recurring', '') == '1'
 
     qs = Task.objects.prefetch_related('labels').exclude(
-        status=Task.STATUS_COMPLETED, recurrence=Task.RECUR_NONE
+        status=Task.STATUS_COMPLETED, recurrence_delta__isnull=True
     )
     if hide_recurring:
-        qs = qs.filter(recurrence=Task.RECUR_NONE)
+        qs = qs.filter(recurrence_delta__isnull=True)
     if status_filter:
         qs = qs.filter(status=status_filter)
     if label_filter:

@@ -42,11 +42,11 @@
     </div>
   </div>
   {% endif %}
-  {% if task.recurrence != 'none' %}
+  {% if task.recurrence_delta %}
   <div class="col-md-3">
     <div class="card text-center">
       <div class="card-body">
-        <div class="fw-bold"><i class="bi bi-arrow-repeat"></i> {{ task.get_recurrence_display }}</div>
+        <div class="fw-bold"><i class="bi bi-arrow-repeat"></i> {{ task.recurrence_display }}</div>
         <div class="text-muted small">Recurrence</div>
       </div>
     </div>

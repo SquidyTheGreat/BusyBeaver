@@ -101,7 +101,7 @@ def cmd_create_task(args):
         "description": args.description or "",
         "estimated_duration": args.duration,
         "priority": args.priority,
-        "recurrence": "none",
+
     }
     if args.labels:
         data["labels"] = args.labels   # list; requests sends multiple values

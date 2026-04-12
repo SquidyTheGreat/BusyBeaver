@@ -56,17 +56,6 @@ class Task(models.Model):
         (PRIORITY_CRITICAL, 'Critical'),
     ]
 
-    RECUR_NONE = 'none'
-    RECUR_DAILY = 'daily'
-    RECUR_WEEKLY = 'weekly'
-    RECUR_MONTHLY = 'monthly'
-    RECUR_CHOICES = [
-        (RECUR_NONE, 'None'),
-        (RECUR_DAILY, 'Daily'),
-        (RECUR_WEEKLY, 'Weekly'),
-        (RECUR_MONTHLY, 'Monthly'),
-    ]
-
     STATUS_PENDING = 'pending'
     STATUS_SCHEDULED = 'scheduled'
     STATUS_IN_PROGRESS = 'in_progress'
@@ -93,8 +82,8 @@ class Task(models.Model):
     scheduled_start = models.DateTimeField(null=True, blank=True)
     scheduled_end = models.DateTimeField(null=True, blank=True)
 
-    # Recurrence
-    recurrence = models.CharField(max_length=10, choices=RECUR_CHOICES, default=RECUR_NONE)
+    # Recurrence — null means no recurrence; non-null stores the reset interval
+    recurrence_delta = models.DurationField(null=True, blank=True)
     # List of day numbers (0=Mon … 6=Sun) for weekly recurrence
     recur_days = models.JSONField(default=list, blank=True)
     recur_time = models.TimeField(null=True, blank=True)
@@ -129,6 +118,20 @@ class Task(models.Model):
 
     def feedback_url(self, base_url=''):
         return f'{base_url}/feedback/{self.feedback_token}/'
+
+    @property
+    def recurrence_display(self):
+        delta = self.recurrence_delta
+        if not delta:
+            return ''
+        days = delta.days
+        if days % 30 == 0:
+            n = days // 30
+            return f'Every {n} month{"s" if n != 1 else ""}'
+        if days % 7 == 0:
+            n = days // 7
+            return f'Every {n} week{"s" if n != 1 else ""}'
+        return f'Every {days} day{"s" if days != 1 else ""}'
 
     @property
     def estimated_minutes(self):

@@ -33,15 +33,16 @@
 
 {% block scripts %}
 <script>
-// Show/hide recur_days based on recurrence selection
-const recur = document.getElementById('id_recurrence');
+const recurUnit = document.getElementById('id_recur_unit');
+const recurEveryRow = document.querySelector('.mb-3:has(#id_recur_every)');
 const recurDaysRow = document.querySelector('.mb-3:has(#id_recur_days_0)');
 const recurTimeRow = document.querySelector('.mb-3:has(#id_recur_time)');
 function updateRecurFields() {
-  const v = recur ? recur.value : '';
-  if (recurDaysRow) recurDaysRow.style.display = (v === 'weekly') ? '' : 'none';
-  if (recurTimeRow) recurTimeRow.style.display = (v !== 'none') ? '' : 'none';
+  const v = recurUnit ? recurUnit.value : '';
+  if (recurEveryRow) recurEveryRow.style.display = v ? '' : 'none';
+  if (recurDaysRow) recurDaysRow.style.display = (v === 'weeks') ? '' : 'none';
+  if (recurTimeRow) recurTimeRow.style.display = v ? '' : 'none';
 }
-if (recur) { recur.addEventListener('change', updateRecurFields); updateRecurFields(); }
+if (recurUnit) { recurUnit.addEventListener('change', updateRecurFields); updateRecurFields(); }
 </script>
 {% endblock %}
